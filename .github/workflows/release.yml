@@ -44,19 +44,8 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.p12"
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
 
-      # Derive a deterministic seed from the tag name so the package
-      # name is stable for the lifetime of this release.
-      - name: Derive package-name seed from tag
-        id: seed
-        run: |
-          TAG="${{ github.ref_name }}"
-          # Convert tag characters to a numeric seed via a simple hash
-          SEED=$(echo -n "$TAG" | cksum | awk '{print $1}')
-          echo "NUMBER=${SEED}" >> $GITHUB_OUTPUT
-          echo "Tag: $TAG → seed: $SEED"
-
       - name: Build release APK
-        run: ./gradlew :app:assembleUniversalRelease -PPACKAGE_NAME_SEED=${{ steps.seed.outputs.NUMBER }}
+        run: ./gradlew :app:assembleUniversalRelease
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -89,7 +78,7 @@ jobs:
             NOTES=$(awk "/^## \[v${VERSION}\]/{found=1; next} found && /^## /{exit} found" CHANGELOG.md)
           fi
           if [ -z "$NOTES" ]; then
-            NOTES="See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md) for details."
+            NOTES="See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/${{ github.event.repository.default_branch }}/CHANGELOG.md) for details."
           fi
           # Write to a temp file to safely pass multiline content to gh
           printf '%s\n' "$NOTES" > /tmp/release_notes.md

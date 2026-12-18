@@ -28,7 +28,7 @@ public class LinkSanitizer {
         try {
             return sanitizeUri(Uri.parse(url)).toString();
         } catch (Exception ex) {
-            Logger.printException(() -> "sanitizeUrlString failure: " + url, ex);
+            Logger.printException(() -> "sanitizeUrlString failed");
             return url;
         }
     }
@@ -48,11 +48,11 @@ public class LinkSanitizer {
             }
 
             Uri sanitizedUrl = builder.build();
-            Logger.printInfo(() -> "Sanitized url: " + uri + " to: " + sanitizedUrl);
+            Logger.printDebug(() -> "Removed configured tracking parameters from a URL");
 
             return sanitizedUrl;
         } catch (Exception ex) {
-            Logger.printException(() -> "sanitizeUri failure: " + uri, ex);
+            Logger.printException(() -> "sanitizeUri failed");
             return uri;
         }
     }

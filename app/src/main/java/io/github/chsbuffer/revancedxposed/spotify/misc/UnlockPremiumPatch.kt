@@ -17,8 +17,7 @@ import java.lang.reflect.Field
 @Suppress("UNCHECKED_CAST")
 fun SpotifyHook.UnlockPremium() {
     // Override the attributes map in the getter method's return value.
-    // Creates a defensive copy with cloned attribute objects, leaving the original
-    // protobuf data untouched to prevent server-side detection via state serialization.
+    // Creates a copy for local callers. This does not control how downstream code uses it.
     ::productStateProtoFingerprint.hookMethod {
         after { param ->
             val result = param.result as? Map<String, *> ?: return@after
@@ -46,8 +45,8 @@ fun SpotifyHook.UnlockPremium() {
         }
 
         after { param ->
-            val thiz = param.result
-            val clazz = param.result.javaClass
+            val thiz = param.result ?: return@after
+            val clazz = thiz.javaClass
             removeStationString(clazz.findField("uri"), thiz)
             removeStationString(clazz.findField("url"), thiz)
         }
@@ -80,8 +79,10 @@ fun SpotifyHook.UnlockPremium() {
                     if (parameterTypes[i].name != "java.util.List") continue
                     val original = param.args[i] as? List<*> ?: continue
                     Logger.printDebug { "List value type: ${original.firstOrNull()?.javaClass}" }
-                    val filtered = original.filter {
-                        it!!.callMethod("getViewModel").let { isPremiumUpsell.get(it) } != true
+                    val filtered = original.filter { item ->
+                        item == null || runCatching {
+                            isPremiumUpsell.get(item.callMethod("getViewModel")) != true
+                        }.getOrDefault(true)
                     }
                     param.args[i] = filtered
                     Logger.printDebug { "Filtered ${original.size - filtered.size} context menu items." }
@@ -90,17 +91,18 @@ fun SpotifyHook.UnlockPremium() {
         })
 
     // Remove ads sections from home.
-    // Returns a filtered copy instead of mutating the original protobuf list,
-    // preventing detection through protobuf integrity checks.
+    // Return a filtered copy without mutating the list received by this hook.
     ::homeStructureGetSectionsFingerprint.hookMethod {
         after { param ->
-            param.result = UnlockPremiumPatch.filterHomeSections(param.result as List<*>)
+            val sections = param.result as? List<*> ?: return@after
+            param.result = UnlockPremiumPatch.filterHomeSections(sections)
         }
     }
     // Remove ads sections from browser.
     ::browseStructureGetSectionsFingerprint.hookMethod {
         after { param ->
-            param.result = UnlockPremiumPatch.filterBrowseSections(param.result as List<*>)
+            val sections = param.result as? List<*> ?: return@after
+            param.result = UnlockPremiumPatch.filterBrowseSections(sections)
         }
     }
 
@@ -115,8 +117,9 @@ fun SpotifyHook.UnlockPremium() {
             DexField("Lio/reactivex/rxjava3/internal/operators/single/SingleOnErrorReturn;->b:Lio/reactivex/rxjava3/functions/Function;").toField()
 
         override fun afterHookedMethod(param: MethodHookParam) {
-            if (!param.result.javaClass.name.endsWith("SingleOnErrorReturn")) return
-            val justError = justMethod.invoke(null, onErrorField.get(param.result))
+            val result = param.result ?: return
+            if (!result.javaClass.name.endsWith("SingleOnErrorReturn")) return
+            val justError = justMethod.invoke(null, onErrorField.get(result))
             param.result = justError
         }
     }

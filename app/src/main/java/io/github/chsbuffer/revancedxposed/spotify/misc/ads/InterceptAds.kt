@@ -6,7 +6,7 @@ import de.robv.android.xposed.XC_MethodReplacement
 import de.robv.android.xposed.XposedBridge
 import io.github.chsbuffer.revancedxposed.spotify.SpotifyHook
 import java.net.InetAddress
-import java.net.UnknownHostException
+import java.util.Locale
 
 private const val TAG = "AD_DIAG"
 
@@ -15,8 +15,8 @@ private const val TAG = "AD_DIAG"
  * DNS DOMAIN DISCOVERY MODE
  * ══════════════════════════════════════════════════════════════
  *
- * Set this to `true` to log ALL domains that Spotify tries to resolve.
- * Use this to discover new ad domains when Spotify changes them.
+ * Set this to `true` to log hosts seen by these selected Java DNS hooks and
+ * paths seen by the selected OkHttp hook. This is not a complete network trace.
  *
  * HOW TO USE:
  *   1. Set DNS_DISCOVERY_MODE = true (below)
@@ -27,17 +27,17 @@ private const val TAG = "AD_DIAG"
  *
  *      adb logcat -s AD_DIAG | grep "DNS_LOG"
  *
- *   6. Review the output — you'll see every domain Spotify contacts:
+ *   6. Review the subset of host and path events these hooks observe:
  *
  *      DNS_LOG: ✓ ALLOWED  spclient.wg.spotify.com
  *      DNS_LOG: ✓ ALLOWED  api-partner.spotify.com
  *      DNS_LOG: ★ BLOCKED  ads.spotify.com → 127.0.0.1
  *      DNS_LOG: ✓ ALLOWED  newdomain.spotify.com        ← is this an ad domain?
  *
- *   7. Look for domains with keywords like: ad, track, analytics,
- *      sponsored, log, metric, telemetry, event, pixel, beacon
- *   8. Add suspicious domains to the `blockedDomains` set below
- *   9. Set DNS_DISCOVERY_MODE = false and rebuild for normal use
+ *   7. Verify a host is dedicated to ad delivery before adding it. Analytics,
+ *      logging, crash reporting, and media hosts can carry unrelated traffic.
+ *   8. Add a verified host to the `blockedDomains` set below
+ *   9. Set DNS_DISCOVERY_MODE = false and rebuild
  *
  * TIP: To save the log to a file for easier review:
  *      adb logcat -s AD_DIAG | grep "DNS_LOG" > ~/spotify_domains.txt
@@ -48,92 +48,31 @@ private const val TAG = "AD_DIAG"
 private const val DNS_DISCOVERY_MODE = false
 
 /**
- * Ad suppression — Phase 21: DNS-level + Path-level ad blocking.
- *
- * Dual-layer network ad blocking:
- *
- * Layer 1 (DNS): Blocks ad-only domains at DNS resolution level by
- * sinkholing them to 127.0.0.1. Same technique as AdGuard DNS / Pi-hole.
- *
- * Layer 2B (Path): Blocks ad-related URL paths on shared domains like
- * spclient.spotify.com that also carry legitimate traffic (playlists,
- * profiles, playback). DNS can't block these — we need URL-level
- * inspection via OkHttp interceptor hooks.
- *
- * The domain list was verified working via AdGuard DNS — zero ads,
- * zero disruption, music plays perfectly.
+ * Best-effort ad suppression using selected DNS, URL, and Spotify model hooks.
+ * Spotify can change these hosts and internal classes; this cannot guarantee
+ * that every ad is blocked or that all blocked requests are ad-only.
  */
 @Suppress("UNCHECKED_CAST")
 fun SpotifyHook.InterceptAds() {
-    Log.i(TAG, "═══ InterceptAds v21 (DNS + Path block) starting ═══")
+    Log.i(TAG, "Ad suppression hooks starting")
     var hooks = 0
 
-    // ══════════════════════════════════════════════════════════════
-    // Blocked ad-serving domains
-    // Verified working via AdGuard DNS — zero ads, zero disruption.
-    // ══════════════════════════════════════════════════════════════
+    // Keep this list limited to hosts whose names identify ad delivery.
     val blockedDomains = setOf(
-        // ── Spotify ad infrastructure ────────────────────────────
         "ads.spotify.com",
-        "audio-ak-spotify-com.akamaized.net",
-        "audio2.spotify.com",
         "adstats.spotify.com",
         "adeventtracker.spotify.com",
         "sponsored-recommendations.spotify.com",
-        "desktop.spotify.com",
-        "weblb-wg.gslb.spotify.com",
-        "redirect.spotify.net",
-        "spclient.wg.spotify.com",
-        
-        
-        // ── Spotify analytics & telemetry ────────────────────────
-        "analytics.spotify.com",
-        "tracking.spotify.com",
-        "log.spotify.com",
-        "crashdump.spotify.com",
-
-        // ── Dealer domains (real-time WebSocket messaging) ───────
-        // These deliver server-side commands including forced
-        // logout signals. Blocking them prevents the server from
-        // pushing session-kill commands to the client.
-        // Using base domain — subdomain matching catches ALL
-        // regional variants (gew4-, guc3-, gew1-, gae2-, etc.)
-        "dealer.g2.spotify.com",
-
-        // ── Third-party tracking & ads ───────────────────────────
-        "firebaseinstallations.googleapis.com",
-        "firebase-settings.crashlytics.com",
-        "cdn.branch.io",
-        "api2.branch.io",
         "pagead2.googlesyndication.com",
         "bs.serving-sys.com",
-        "bounceexchange.com",
-        "sb.scorecardresearch.com",
-        "b.scorecardresearch.com",
-        "segment-data-us-east.zqtk.net",
-        "live.ravelin.click",
-
-        // Other domains
-
-        "gew1-dealer.g2.spotify.com",
-        "gew1-dealer-ssl.spotify.com",
-        //"gew1-spclient.spotify.com",
-        //"edge-web-gew1.dual-gslb.spotify.com",
-        
-
-        
-
+        "bounceexchange.com"
     )
-
 
     // ══════════════════════════════════════════════════════════════
     // Blocked URL path prefixes (for shared domains like spclient)
     //
-    // These paths serve ads on domains that ALSO carry legitimate
-    // traffic (playlists, profiles, playback), so we can't block
-    // the entire domain at DNS level — we block only the ad paths.
-    //
-    // Discovered via mitmproxy traffic capture.
+    // These are best-effort path patterns on shared Spotify hosts. They
+    // have not been validated against every Spotify app version.
     // ══════════════════════════════════════════════════════════════
     val blockedPathPrefixes = setOf(
         "/ads/",
@@ -142,21 +81,25 @@ fun SpotifyHook.InterceptAds() {
         "/v1/ads/",
         "/v2/ads/",
         "/v3/ads/",
-        "/ads?"
     )
 
     // Domains that use mixed ad + legitimate traffic
     // (regional spclient variants like gew4-spclient, gae2-spclient, etc.)
     fun isSpclientDomain(host: String?): Boolean {
         if (host == null) return false
-        val h = host.lowercase()
-        return h.contains("spclient") && h.endsWith(".spotify.com")
+        val h = host.lowercase(Locale.ROOT)
+        val labels = h.split('.')
+        return labels.takeLast(2) == listOf("spotify", "com") &&
+            labels.dropLast(2).any { it == "spclient" || it.endsWith("-spclient") }
     }
 
     fun isBlockedPath(path: String?): Boolean {
         if (path == null) return false
-        val p = path.lowercase()
-        return blockedPathPrefixes.any { prefix -> p.startsWith(prefix) }
+        val p = path.lowercase(Locale.ROOT)
+        return blockedPathPrefixes.any { prefix ->
+            val base = prefix.removeSuffix("/")
+            p == base || p.startsWith(prefix)
+        }
     }
 
     // Loopback address for sinkholing
@@ -167,7 +110,7 @@ fun SpotifyHook.InterceptAds() {
     // Supports both exact match and subdomain match (e.g. "foo.ads.spotify.com")
     fun isBlocked(host: String?): Boolean {
         if (host == null) return false
-        val h = host.lowercase()
+        val h = host.lowercase(Locale.ROOT)
         return blockedDomains.any { domain ->
             h == domain || h.endsWith(".$domain")
         }
@@ -253,10 +196,10 @@ fun SpotifyHook.InterceptAds() {
     // ad traffic and legitimate traffic on the same domain.
     // DNS can't block these — we intercept at the URL/path level.
     //
-    // Hooks OkHttp's RealCall to intercept requests before they're
-    // sent, returning an empty 204 response for ad paths.
+    // Hook OkHttp's concrete chain implementation before requests are sent.
+    // If Spotify changes or relocates OkHttp, this optional hook is skipped.
     try {
-        val interceptorClass = Class.forName("okhttp3.Interceptor\$Chain", false, classLoader)
+        val realChainClass = Class.forName("okhttp3.internal.http.RealInterceptorChain", false, classLoader)
         val requestClass = Class.forName("okhttp3.Request", false, classLoader)
         val responseClass = Class.forName("okhttp3.Response", false, classLoader)
         val responseBuilderClass = Class.forName("okhttp3.Response\$Builder", false, classLoader)
@@ -288,7 +231,7 @@ fun SpotifyHook.InterceptAds() {
         val createBody = responseBodyClass.getMethod("create", mediaTypeClass, String::class.java)
 
         // Hook the proceed(Request) method on Interceptor.Chain
-        val proceedMethod = interceptorClass.getMethod("proceed", requestClass)
+        val proceedMethod = realChainClass.getMethod("proceed", requestClass)
         XposedBridge.hookMethod(proceedMethod, object : XC_MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 try {
@@ -461,7 +404,7 @@ fun SpotifyHook.InterceptAds() {
                         override fun beforeHookedMethod(param: MethodHookParam) {
                             val arg = param.args?.firstOrNull() ?: return
                             val uri = getTrackUri(arg)
-                            if (uri != null && uri.startsWith("spotify:ad")) {
+                            if (uri != null && uri.startsWith("spotify:ad:")) {
                                 Log.i(TAG, "★ 4E: FILTERED ad track [$uri]")
                                 param.result = param.thisObject
                             }
@@ -474,7 +417,7 @@ fun SpotifyHook.InterceptAds() {
         }
     }
 
-    Log.i(TAG, "═══ InterceptAds v21 complete: $hooks hooks ═══")
+    Log.i(TAG, "Ad suppression hooks installed: $hooks")
 }
 
 private fun getTrackUri(obj: Any?): String? {

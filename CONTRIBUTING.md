@@ -18,7 +18,7 @@ Thank you for your interest in contributing! This is a community-maintained fork
 
 - Be respectful and constructive in all interactions.
 - Do not share or distribute Spotify APKs, proprietary code, or copyrighted material.
-- Do not discuss piracy or circumventing paid services — this project is for educational and research purposes.
+- Be explicit that this is an unofficial client modification; do not claim it grants a server-side subscription, avoids enforcement, or guarantees account safety.
 
 ## Getting Started
 
@@ -29,7 +29,7 @@ Thank you for your interest in contributing! This is a community-maintained fork
 ## How to Contribute
 
 - **Bug fixes** — Spotify updates frequently; hooks break often. Fixing broken fingerprints or hooks is always valuable.
-- **Anti-detection improvements** — Better stealth techniques to avoid client-side or server-side detection.
+- **Compatibility fixes** — Keep hooks scoped, observable, and safe when Spotify internals change.
 - **New patches** — Adding support for new Spotify features or behaviors.
 - **Documentation** — Improving guides, code comments, or developer onboarding.
 - **Testing** — Reporting detailed issues with logs, Spotify version, and Android version.
@@ -46,7 +46,7 @@ Thank you for your interest in contributing! This is a community-maintained fork
 ### Building
 
 ```bash
-# Release build (randomized package name, minified)
+# Release build (stable package ID, minified)
 ./gradlew :app:assembleUniversalRelease
 
 # Debug build (side-by-side installable with release)
@@ -92,14 +92,14 @@ Write clear, descriptive commit messages:
 
 Examples:
 - `fix: Update productStateProto fingerprint for Spotify 9.x`
-- `feat: Add stealth native library loading`
+- `feat: Add Spotify hook compatibility`
 - `docs: Improve DEVELOPMENT.md patch porting section`
 
 ## Pull Request Process
 
 1. **One concern per PR** — don't bundle unrelated changes.
 2. **Test on a real device** — emulators don't support Xposed. Include the Spotify version and Android version you tested on.
-3. **Describe what and why** — explain the problem, how your change fixes it, and any detection/stealth implications.
+3. **Describe what and why** — explain the problem, how your change fixes it, and any compatibility and user impact.
 4. **Keep diffs minimal** — avoid reformatting unrelated code.
 5. **Update CHANGELOG.md** — add your changes under `[Unreleased]`.
 6. **Ensure it builds** — `./gradlew :app:assembleUniversalRelease` must succeed with no errors.
@@ -111,7 +111,7 @@ Examples:
 <!-- Brief description -->
 
 ## Why is this change needed?
-<!-- Context: broken hook, new detection vector, etc. -->
+<!-- Context: broken hook, compatibility change, etc. -->
 
 ## Testing
 - Spotify version:

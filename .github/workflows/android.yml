@@ -2,11 +2,11 @@ name: Android CI
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "fix/fix-auto-logouts" ]
     tags-ignore:
       - 'v*'          # tagged releases are handled by release.yml
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "fix/fix-auto-logouts" ]
   schedule:
     - cron: '0 0 * * *'
 
@@ -50,12 +50,8 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.p12"
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
 
-      - name: Generate package-name seed
-        id: seed
-        run: echo "NUMBER=$(shuf -i 1-10000 -n 1)" >> $GITHUB_OUTPUT
-
       - name: Build release APK
-        run: ./gradlew :app:assembleUniversalRelease -PPACKAGE_NAME_SEED=${{ steps.seed.outputs.NUMBER }}
+        run: ./gradlew :app:assembleUniversalRelease
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -69,10 +65,11 @@ jobs:
             app/build/outputs/apk/universal/release/*.apk
             app/build/outputs/mapping/universalRelease/mapping.txt
 
-      # Only publish an autobuild release for pushes to main (not PRs, not forks)
+      # Publish autobuild releases only from main, not from feature branches or forks.
       - name: Publish autobuild release
         if: >
           github.event_name != 'pull_request' &&
+          github.ref_name == 'main' &&
           github.repository == github.event.repository.full_name
         run: |
           GIT_DESCRIBE=$(git rev-parse --short HEAD)
@@ -85,6 +82,6 @@ jobs:
             --title "Nightly build ${GIT_COMMIT_DATE}" \
             --notes "Automated nightly build from commit \`${GIT_DESCRIBE}\`.
 
-          > The package name and signature of this build change daily. You do **not** need to reinstall every day."
+          > This artifact uses the stable package ID and the repository signing key."
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

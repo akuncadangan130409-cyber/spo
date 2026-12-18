@@ -6,41 +6,49 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.0.0/
 
 ---
 
+## [Unreleased]
+
+### Fixed
+- Use a stable application ID so releases signed with the repository key can update one installation.
+- Stop logging raw share URLs and account attribute values.
+- Restrict host blocking to a short list of ad-named hosts and correct OkHttp path matching.
+
+### Removed
+- Remove session persistence hooks. They replayed stale authentication responses, blocked logout-related traffic, and prevented every `SharedPreferences.Editor.clear()` call in Spotify.
+- Remove unsupported guarantees about complete ad blocking and preventing server-side session actions.
+
+> Earlier entries describe implementation intent at the time; their session-persistence and complete-blocking claims were not validated guarantees.
+
+---
+
 ## [v260318] - 2026-03-18
 
 ### Added
-- **Multi-layer Session Persistence** — a defense-in-depth strategy to prevent forced logouts and session invalidation.
-
-| Layer | Functionality | Implementation |
-| :--- | :--- | :--- |
-| **Layer 1: Token Replay** | Caches the last successful auth response from `login5.spotify.com`. When the server returns a 401 (token revoked), it replays the cached 200 response to keep the session alive. | OkHttp `afterHookedMethod` on `proceed()` |
-| **Layer 2: Detection Blocking** | Blocks `spclient` paths that report attribute mismatches to the server (`/v3/dual-sync/`, `/dual-sync/`, `/melody/v1/check`). | OkHttp `beforeHookedMethod` returning fake 204 |
-| **Layer 3: Credential Protection** | Hooks `SharedPreferences.Editor.remove()` and `clear()` to prevent the app from deleting stored auth tokens, ensuring credentials survive forced logout attempts. | Android `SharedPreferences` hooks |
+- Added experimental session-persistence hooks. They were removed in Unreleased: replaying old authentication responses and blocking credential cleanup were unsafe and did not establish that server-side sessions would remain valid.
 
 ## [v260317] - 2026-03-17
 
 
 ### Added
-- **Anti-logout protection** — blocks `dealer.g2.spotify.com` and its regional variants (gew4, guc3, etc.). These domains deliver real-time server-side "kill session" commands. By blocking the dealer WebSocket channel, the server can no longer push forced logout signals to the client even if modification is detected.
+- Added an attempt to block dealer WebSocket traffic. This was not verified to prevent server-side logout and was removed with the session hooks in Unreleased.
 
-- **Consolidated blocklist** — refined the ad domain list to use subdomain matching for `dealer` and `spclient` regions, keeping the list clean and future-proof.
+- Refined a host blocklist. The previous list included shared service hosts and has since been narrowed.
 
 ## [v260312] - 2026-03-12
 
 ### Added
-- **Path-level ad blocking (Layer 2B)** — implemented an OkHttp interceptor to block ad-specific URL paths (`/ads/`, `/ad-logic/`, etc.) on shared `spclient` domains. This handles cases where DNS blocking is too broad because the domain also carries legitimate traffic (playlists, profiles). Returns empty 204 responses to ensure app stability.
-- **Initial Path-level interceptor** — research and implementation of OkHttp hooks for URL-level inspection.
+- Added best-effort OkHttp path hooks for selected `spclient` paths. They depend on Spotify's OkHttp implementation and are not guaranteed across app versions.
 
 ## [v260308] - 2026-03-08
 
 ### Added
-- **DNS-level ad blocking** — blocks all Spotify ad-serving domains directly within the module by sinkholing DNS resolution to `127.0.0.1`. This is the same proven technique used by AdGuard DNS and Pi-hole, but runs entirely inside the Xposed module with no external DNS configuration required. Blocks 25 ad-related domains including `ads.spotify.com`, `spclient.wg.spotify.com`, `analytics.spotify.com`, sponsored content endpoints, and third-party tracking services.
-- **DNS Domain Discovery Mode** — a built-in diagnostic tool for finding new ad domains when Spotify changes them. Toggle `DNS_DISCOVERY_MODE = true` in `InterceptAds.kt`, rebuild, and run `adb logcat -s AD_DIAG | grep "DNS_LOG"` to log every domain Spotify resolves. Identify new ad domains and add them to the blocklist.
-- **Multi-layer defense-in-depth** — in addition to DNS blocking, the module hooks OkHttp's `Dns.SYSTEM.lookup()` and `URL.openConnection()` to cover all network paths. Also retains player-state sanitization (`PlayerState.Builder.adBreakContext` → skip, `deserializeAdBreakContext` → null), ad track URI filtering (`spotify:ad:` tracks removed from player/queue state), and ad display suppression (`DisplayAdActivity` and `InAppBrowserActivity` → `finish()` on creation).
+- Added best-effort DNS and UI hooks for selected hosts and Spotify ad surfaces. The old host list included shared Spotify and telemetry services and did not establish complete ad blocking.
+- Added a discovery mode that logs selected DNS and OkHttp events; it is not a complete network trace.
+- Added player-state and ad-display hooks. Their behavior depends on Spotify internals and has not been verified for every app version.
 
 ### Design Notes
-- The `ads` account attribute is intentionally **not** overridden. Setting `ads=FALSE` triggers Spotify's server-side dual-sync detection, causing forced logouts every 60-120 seconds. The DNS blocking approach avoids this entirely by operating at the network layer rather than modifying account state.
-- The ad domain blocklist is maintained as a `Set<String>` in `InterceptAds.kt` with exact-match and subdomain matching support (e.g., blocking `ads.spotify.com` also blocks `foo.ads.spotify.com`).
+- The `ads` account attribute is not in the override list. Other local product-state values are changed, and this code cannot guarantee what later client requests send.
+- The old blocklist used exact and subdomain matching. Its coverage and impact were not validated; the current list is narrower.
 
 ---
 
@@ -50,15 +58,12 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/en/1.0.0/
 - Debug build variant (`assembleUniversalDebug`) with `.debug` package suffix and "RVX Spotify (Test)" label for side-by-side installation with the release build.
 
 ### Changed
-- Premium attribute override now creates a defensive copy of the attributes map with cloned `AccountAttribute` objects (via `Unsafe.allocateInstance` reflection), leaving the original protobuf data untouched to prevent server-side detection through state serialization.
-- Product state hook changed from `before` (in-place mutation) to `after` (return value replacement) to avoid modifying the protobuf backing store.
-- Home and browse section ad filtering now returns a new `ArrayList` copy instead of mutating the original protobuf list via `iterator.remove()`, preventing detection through protobuf integrity checks.
-- DexKit native library loading now copies `libdexkit.so` to a temp file with a randomized 12-character name before loading, preventing detection via `/proc/self/maps` inspection.
-- DexKit cache filename changed from a bare SHA-256 hash to `com.spotify.music.scf.<hash prefix>` to blend with Spotify's own cache files.
+- Product-state and section hooks were changed to return copies. This avoids mutating their input objects but does not guarantee that downstream code will not serialize the returned values.
+- The native library and cache were temporarily renamed to avoid simple detection. That concealment code was removed in Unreleased.
 - Initialization toast ("ReVanced Xposed is initializing") now only shows in debug builds.
 
 ### Fixed
-- Fix forced logouts every 40–60 seconds caused by server-side detection of mutated protobuf attribute values.
+- Attempted to reduce local state inconsistencies associated with forced logouts. This was not verified to control server-side session validity.
 - Wrap `AutoValue_PlayerOptionOverrides$Builder` hook in `runCatching` to prevent crashes if the hardcoded class name changes between Spotify versions.
 
 ---

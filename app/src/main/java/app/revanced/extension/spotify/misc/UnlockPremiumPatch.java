@@ -94,9 +94,8 @@ public final class UnlockPremiumPatch {
     );
 
     /**
-     * Injection point. Creates a non-destructive copy of the attributes map with overridden values.
-     * Original AccountAttribute objects are NOT modified, preventing server-side detection
-     * through serialization of tampered protobuf data back to Spotify servers.
+     * Injection point. Creates a copy of the attributes map with local override values.
+     * Original objects are not mutated, but downstream client and network behavior is not controlled here.
      */
     @SuppressWarnings("unchecked")
     public static Map<String, ?> createOverriddenAttributesMap(Map<String, ?> originalMap) {
@@ -119,11 +118,9 @@ public final class UnlockPremiumPatch {
                     continue;
                 }
 
-                Logger.printInfo(() -> "Overriding account attribute " + override.key +
-                        " from " + originalValue + " to " + override.overrideValue);
+                Logger.printDebug(() -> "Overriding local product attribute " + override.key);
 
-                // Clone the attribute object so the original protobuf data stays untouched
-                // for server serialization, preventing server-side state mismatch detection.
+                // Clone the object so this hook does not mutate the map's existing value.
                 Object clonedAttribute = shallowCloneObject(attribute);
                 XposedHelpers.setObjectField(clonedAttribute, "value_", override.overrideValue);
                 result.put(override.key, clonedAttribute);
@@ -179,10 +176,10 @@ public final class UnlockPremiumPatch {
      */
     public static String removeStationString(String spotifyUriOrUrl) {
         try {
-            Logger.printInfo(() -> "Removing station string from " + spotifyUriOrUrl);
+            Logger.printDebug(() -> "Removing station string from a Spotify URI");
             return spotifyUriOrUrl.replace("spotify:station:", "spotify:");
         } catch (Exception ex) {
-            Logger.printException(() -> "removeStationString failure", ex);
+            Logger.printException(() -> "removeStationString failed", ex);
             return spotifyUriOrUrl;
         }
     }
@@ -193,8 +190,7 @@ public final class UnlockPremiumPatch {
 
     /**
      * Returns a new filtered list with ad sections removed.
-     * Does NOT mutate the original protobuf list, preventing detection through
-     * protobuf integrity checks or server-side serialization of the modified structure.
+     * Does not mutate the original list; downstream client behavior is outside this hook.
      */
     private static <T> List<T> filterSections(
             List<T> sections,
