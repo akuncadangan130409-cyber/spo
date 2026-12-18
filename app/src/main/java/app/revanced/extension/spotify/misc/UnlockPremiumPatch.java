@@ -10,10 +10,12 @@ import static java.lang.Boolean.TRUE;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 import app.revanced.extension.shared.Logger;
 import de.robv.android.xposed.XposedHelpers;
@@ -97,22 +99,85 @@ public final class UnlockPremiumPatch {
      * Injection point. Creates a copy of the attributes map with local override values.
      * Original objects are not mutated, but downstream client and network behavior is not controlled here.
      */
+    private static final Map<Class<?>, Optional<Field>> VALUE_FIELD_CACHE = new HashMap<>();
+
+    /**
+     * Finds the protobuf value field ("value_") for an account attribute class.
+     * Returns empty when the map entry does not hold a wrapped attribute (some app
+     * targets store plain String/Boolean values instead).
+     */
+    private static Optional<Field> findValueField(Class<?> clazz) {
+        Optional<Field> cached = VALUE_FIELD_CACHE.get(clazz);
+        if (cached != null) {
+            return cached;
+        }
+
+        Optional<Field> found = Optional.empty();
+        for (Class<?> current = clazz; current != null && current != Object.class; current = current.getSuperclass()) {
+            try {
+                Field field = current.getDeclaredField("value_");
+                field.setAccessible(true);
+                found = Optional.of(field);
+                break;
+            } catch (NoSuchFieldException ignored) {
+                // Keep walking up the class hierarchy.
+            }
+        }
+
+        VALUE_FIELD_CACHE.put(clazz, found);
+        return found;
+    }
+
+    /**
+     * Injection point. Creates a copy of the attributes map with local override values.
+     * Original objects are not mutated, but downstream client and network behavior is not controlled here.
+     *
+     * Every attribute is handled in isolation. An unexpected entry shape - or an Error such as
+     * NoSuchFieldError, which is not an Exception and previously escaped the old catch block -
+     * now skips only that one attribute instead of aborting the whole override.
+     */
     @SuppressWarnings("unchecked")
     public static Map<String, ?> createOverriddenAttributesMap(Map<String, ?> originalMap) {
+        if (originalMap == null) {
+            return null;
+        }
+
+        final Map<String, Object> result;
         try {
-            Map<String, Object> result = new LinkedHashMap<>((Map<String, Object>) originalMap);
+            result = new LinkedHashMap<>((Map<String, Object>) originalMap);
+        } catch (Throwable ex) {
+            Logger.printException(() -> "createOverriddenAttributesMap: cannot copy attributes map", ex);
+            return originalMap;
+        }
 
-            for (OverrideAttribute override : PREMIUM_OVERRIDES) {
-                Object attribute = result.get(override.key);
-
-                if (attribute == null) {
+        for (OverrideAttribute override : PREMIUM_OVERRIDES) {
+            try {
+                if (!result.containsKey(override.key)) {
                     if (override.isExpected) {
-                        Logger.printException(() -> "Attribute " + override.key + " expected but not found");
+                        Logger.printDebug(() -> "Attribute " + override.key + " not present, skipping");
                     }
                     continue;
                 }
 
-                Object originalValue = XposedHelpers.getObjectField(attribute, "value_");
+                Object attribute = result.get(override.key);
+                Optional<Field> valueField = attribute == null
+                        ? Optional.empty()
+                        : findValueField(attribute.getClass());
+
+                if (!valueField.isPresent()) {
+                    // Some app targets store the value directly instead of wrapping it in an
+                    // AccountAttribute. Only swap it when the types line up.
+                    if (attribute != null
+                            && override.overrideValue.getClass() == attribute.getClass()
+                            && !override.overrideValue.equals(attribute)) {
+                        Logger.printDebug(() -> "Overriding raw product attribute " + override.key);
+                        result.put(override.key, override.overrideValue);
+                    }
+                    continue;
+                }
+
+                Field field = valueField.get();
+                Object originalValue = field.get(attribute);
 
                 if (override.overrideValue.equals(originalValue)) {
                     continue;
@@ -122,15 +187,15 @@ public final class UnlockPremiumPatch {
 
                 // Clone the object so this hook does not mutate the map's existing value.
                 Object clonedAttribute = shallowCloneObject(attribute);
-                XposedHelpers.setObjectField(clonedAttribute, "value_", override.overrideValue);
+                field.set(clonedAttribute, override.overrideValue);
                 result.put(override.key, clonedAttribute);
+            } catch (Throwable ex) {
+                // Never let one attribute (or an Error) take down the whole override.
+                Logger.printException(() -> "Skipping product attribute " + override.key, ex);
             }
-
-            return result;
-        } catch (Exception ex) {
-            Logger.printException(() -> "createOverriddenAttributesMap failure", ex);
-            return originalMap;
         }
+
+        return result;
     }
 
     /**

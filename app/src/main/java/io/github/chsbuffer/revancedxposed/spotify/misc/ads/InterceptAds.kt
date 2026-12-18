@@ -48,6 +48,24 @@ private const val TAG = "AD_DIAG"
 private const val DNS_DISCOVERY_MODE = false
 
 /**
+ * EXPERIMENTAL: hooks that mutate Spotify's own player state (drop ad tracks from the
+ * queue / swallow the ad break context).
+ *
+ * Keep this OFF. Removing those values leaves the player model inconsistent: the ad
+ * break context is kept as an Optional that Spotify later unwraps with get(), so the
+ * client throws
+ *   IllegalStateException: Optional.get() cannot be called on an absent value
+ *   at p.n8c.<init>  ← p.kfv0.b ← p.nkb.apply
+ * on the Core Thread and the whole app process dies. This reproduces every launch and
+ * happens on the same thread that just logged "4E / 4C" (verified in logcat
+ * 2026-12-19 01:46:01).
+ *
+ * Ad suppression stays active through the network layer (DNS / URL / path blocking),
+ * which removes ad requests without corrupting app state.
+ */
+private const val ENABLE_PLAYER_STATE_HOOKS = false
+
+/**
  * Best-effort ad suppression using selected DNS, URL, and Spotify model hooks.
  * Spotify can change these hosts and internal classes; this cannot guarantee
  * that every ad is blocked or that all blocked requests are ad-only.
@@ -347,26 +365,34 @@ fun SpotifyHook.InterceptAds() {
         } catch (e: Throwable) { Log.w(TAG, "✗ 4B: ${e.message}") }
 
         // ── 4C: PlayerState.Builder.adBreakContext → skip ────────────
-        try {
-            val methods = bridge.findMethod {
-                matcher {
-                    declaredClass("com.spotify.player.model.AutoValue_PlayerState\$Builder")
-                    name("adBreakContext")
-                    paramCount(1)
-                }
-            }
-            for (i in 0 until methods.size) {
-                val member = methods[i].getMethodInstance(classLoader)
-                XposedBridge.hookMethod(member, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        Log.i(TAG, "★ 4C: PlayerState.adBreakContext() → SKIPPED")
-                        param.result = param.thisObject
+        // DISABLED BY DEFAULT — this is the hook that crashed the app.
+        // Swallowing the setter leaves the built PlayerState without an ad break
+        // context; Spotify stores it as an absent Optional and calls get() a moment
+        // later on the same thread → IllegalStateException / process death.
+        if (ENABLE_PLAYER_STATE_HOOKS) {
+            try {
+                val methods = bridge.findMethod {
+                    matcher {
+                        declaredClass("com.spotify.player.model.AutoValue_PlayerState\$Builder")
+                        name("adBreakContext")
+                        paramCount(1)
                     }
-                })
-                Log.i(TAG, "✓ 4C: PlayerState.Builder.adBreakContext → skip")
-                hooks++
-            }
-        } catch (e: Throwable) { Log.w(TAG, "✗ 4C: adBreakContext: ${e.message}") }
+                }
+                for (i in 0 until methods.size) {
+                    val member = methods[i].getMethodInstance(classLoader)
+                    XposedBridge.hookMethod(member, object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            Log.i(TAG, "★ 4C: PlayerState.adBreakContext() → SKIPPED")
+                            param.result = param.thisObject
+                        }
+                    })
+                    Log.i(TAG, "✓ 4C: PlayerState.Builder.adBreakContext → skip")
+                    hooks++
+                }
+            } catch (e: Throwable) { Log.w(TAG, "✗ 4C: adBreakContext: ${e.message}") }
+        } else {
+            Log.i(TAG, "– 4C: adBreakContext skip disabled (player-state hook)")
+        }
 
         // ── 4D: deserializeAdBreakContext → null ─────────────────────
         try {
@@ -385,10 +411,13 @@ fun SpotifyHook.InterceptAds() {
         } catch (e: Throwable) { Log.w(TAG, "✗ 4D: ${e.message}") }
 
         // ── 4E: Builder.track(ContextTrack) → filter spotify:ad URIs ─
-        val builderTargets = listOf(
+        // DISABLED BY DEFAULT — silently dropping a track from the player queue leaves
+        // the rest of the player holding an entry that no longer exists, which is the
+        // other half of the Optional.get() crash. Network-level blocking is used instead.
+        val builderTargets = if (ENABLE_PLAYER_STATE_HOOKS) listOf(
             "com.spotify.player.model.AutoValue_PlayerState\$Builder",
             "com.spotify.player.model.AutoValue_PlayerQueue\$Builder"
-        )
+        ) else emptyList()
         for (className in builderTargets) {
             try {
                 val methods = bridge.findMethod {
