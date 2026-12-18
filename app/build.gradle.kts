@@ -19,6 +19,17 @@ val gitCommitDateProvider = providers.exec {
 
 private val seed = (project.properties["PACKAGE_NAME_SEED"] as? String ?: "0").toLong().also { println("Seed for package name: $it") }
 private val myPackageName = genPackageName(seed).also { println("Package name: $it") }
+private val signingStorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+private val signingStorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+private val signingKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
+private val hasReleaseSigning = listOf(signingStorePath, signingStorePassword, signingKeyAlias).any { !it.isNullOrBlank() }
+
+if (hasReleaseSigning && listOf(signingStorePath, signingStorePassword, signingKeyAlias).any { it.isNullOrBlank() }) {
+    throw GradleException("Release signing requires ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, and ANDROID_KEY_ALIAS.")
+}
+if (hasReleaseSigning && !file(signingStorePath!!).isFile) {
+    throw GradleException("ANDROID_KEYSTORE_PATH does not point to a keystore file.")
+}
 
 private fun genPackageName(seed: Long): String {
     val ALPHA = "abcdefghijklmnopqrstuvwxyz"
@@ -69,6 +80,14 @@ android {
         )
     }
     buildFeatures.buildConfig = true
+    if (hasReleaseSigning) {
+        signingConfigs.create("release") {
+            storeFile = file(signingStorePath!!)
+            storePassword = signingStorePassword
+            keyAlias = signingKeyAlias
+            keyPassword = signingStorePassword
+        }
+    }
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
@@ -80,7 +99,7 @@ android {
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (hasReleaseSigning) "release" else "debug")
         }
     }
     lint {
