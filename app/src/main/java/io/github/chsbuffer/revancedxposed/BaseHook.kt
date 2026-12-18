@@ -311,15 +311,21 @@ abstract class BaseHook(private val app: Application, val lpparam: LoadPackagePa
 
     private inline fun getDexClass(
         key: String, crossinline findFunc: DexKitBridge.() -> ClassData
-    ): DexClass = dexkit.getClassDirectOrNull(key, wrapFind(key, findFunc) { it.descriptor })!!
+    ): DexClass = requireNotNull(dexkit.getClassDirectOrNull(key, wrapFind(key, findFunc) { it.descriptor })) {
+        "Fingerprint '$key' did not match a class"
+    }
 
     private inline fun getDexMethod(
         key: String, crossinline findFunc: DexKitBridge.() -> MethodData
-    ): DexMethod = dexkit.getMethodDirectOrNull(key, wrapFind(key, findFunc) { it.descriptor })!!
+    ): DexMethod = requireNotNull(dexkit.getMethodDirectOrNull(key, wrapFind(key, findFunc) { it.descriptor })) {
+        "Fingerprint '$key' did not match a method"
+    }
 
     private inline fun getDexField(
         key: String, crossinline findFunc: DexKitBridge.() -> FieldData
-    ): DexField = dexkit.getFieldDirectOrNull(key, wrapFind(key, findFunc) { it.descriptor })!!
+    ): DexField = requireNotNull(dexkit.getFieldDirectOrNull(key, wrapFind(key, findFunc) { it.descriptor })) {
+        "Fingerprint '$key' did not match a field"
+    }
 
     private inline fun getDexMethods(
         key: String, crossinline findFunc: DexKitBridge.() -> List<MethodData>
