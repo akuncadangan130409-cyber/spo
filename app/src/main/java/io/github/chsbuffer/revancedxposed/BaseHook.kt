@@ -125,6 +125,13 @@ class DependedHookFailedException(
     subHookName: String, exception: Throwable
 ) : Exception("Depended hook $subHookName failed.", exception)
 
+/**
+ * Thrown when a fingerprint cannot be resolved against the currently installed app version.
+ * The message names the fingerprint so the failing sub-hook can be identified from logcat.
+ */
+class FingerprintNotFoundException(key: String) :
+    NoSuchElementException("Fingerprint '$key' not found on this app version")
+
 @SuppressLint("CommitPrefEdits")
 abstract class BaseHook(private val app: Application, val lpparam: LoadPackageParam) : IHook {
     override val classLoader = lpparam.classLoader!!
@@ -252,6 +259,24 @@ abstract class BaseHook(private val app: Application, val lpparam: LoadPackagePa
         getDexMethod(this.name, this.get()).hookMethod(block)
     }
 
+    /**
+     * Runs one sub-hook in isolation.
+     *
+     * A fingerprint that no longer resolves on the installed app version is logged and skipped, so the
+     * remaining hooks of the same patch still get a chance to apply instead of being aborted by the
+     * first stale fingerprint.
+     */
+    fun safeHook(name: String, block: () -> Unit) {
+        try {
+            block()
+            Logger.printInfo { "✓ $name" }
+        } catch (e: FingerprintNotFoundException) {
+            Logger.printInfo({ "✗ $name skipped (stale fingerprint)" }, e)
+        } catch (e: Throwable) {
+            Logger.printException({ "✗ $name failed" }, e)
+        }
+    }
+
     fun KProperty0<FindMethodFunc>.hookMethod(callback: XC_MethodHook) {
         getDexMethod(this.name, this.get()).hookMethod(callback)
     }
@@ -311,21 +336,18 @@ abstract class BaseHook(private val app: Application, val lpparam: LoadPackagePa
 
     private inline fun getDexClass(
         key: String, crossinline findFunc: DexKitBridge.() -> ClassData
-    ): DexClass = requireNotNull(dexkit.getClassDirectOrNull(key, wrapFind(key, findFunc) { it.descriptor })) {
-        "Fingerprint '$key' did not match a class"
-    }
+    ): DexClass = dexkit.getClassDirectOrNull(key, wrapFind(key, findFunc) { it.descriptor })
+        ?: throw FingerprintNotFoundException(key)
 
     private inline fun getDexMethod(
         key: String, crossinline findFunc: DexKitBridge.() -> MethodData
-    ): DexMethod = requireNotNull(dexkit.getMethodDirectOrNull(key, wrapFind(key, findFunc) { it.descriptor })) {
-        "Fingerprint '$key' did not match a method"
-    }
+    ): DexMethod = dexkit.getMethodDirectOrNull(key, wrapFind(key, findFunc) { it.descriptor })
+        ?: throw FingerprintNotFoundException(key)
 
     private inline fun getDexField(
         key: String, crossinline findFunc: DexKitBridge.() -> FieldData
-    ): DexField = requireNotNull(dexkit.getFieldDirectOrNull(key, wrapFind(key, findFunc) { it.descriptor })) {
-        "Fingerprint '$key' did not match a field"
-    }
+    ): DexField = dexkit.getFieldDirectOrNull(key, wrapFind(key, findFunc) { it.descriptor })
+        ?: throw FingerprintNotFoundException(key)
 
     private inline fun getDexMethods(
         key: String, crossinline findFunc: DexKitBridge.() -> List<MethodData>

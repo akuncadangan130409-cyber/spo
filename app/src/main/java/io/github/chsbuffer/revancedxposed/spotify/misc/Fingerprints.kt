@@ -11,9 +11,22 @@ import io.github.chsbuffer.revancedxposed.strings
 import org.luckypray.dexkit.query.enums.StringMatchType
 import org.luckypray.dexkit.query.enums.UsingType
 
+/**
+ * Getter that materialises the remote-config product-state attribute map.
+ *
+ * Spotify 9.2.x inlines the protobuf accessor, so the getter no longer lives on
+ * `ProductStateProto` itself: it is a `LinkedHashMap` returning method in a synthetic holder class
+ * that reads `ProductStateProto.attributes`. Matching the field read keeps this stable across
+ * obfuscation, because both the message class and the field's declared type stay unobfuscated.
+ */
 val productStateProtoFingerprint = fingerprint {
-    returns("Ljava/util/Map;")
-    classMatcher { descriptor = "Lcom/spotify/remoteconfig/internal/ProductStateProto;" }
+    returns("Ljava/util/LinkedHashMap;")
+    methodMatcher {
+        addUsingField {
+            usingType = UsingType.Read
+            declaredClass = "com.spotify.remoteconfig.internal.ProductStateProto"
+        }
+    }
 }
 
 val attributesMapField =

@@ -111,6 +111,12 @@ interface ResourceFinder {
     operator fun get(type: String, name: String): Int
 }
 
+/**
+ * Resource id lookup used by fingerprints that must reference a literal from the host app's R.
+ * Populated by the test harness ([io.github.chsbuffer.revancedxposed.TestSetup]).
+ */
+lateinit var resourceMappings: ResourceFinder
+
 typealias FindFunc = DexKitBridge.() -> Any
 typealias FindClassFunc = DexKitBridge.() -> ClassData
 typealias FindMethodFunc = DexKitBridge.() -> MethodData
